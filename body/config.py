@@ -6,6 +6,13 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 
+# ---- モード ----
+# "cloak": クロークモード（カメラで肩幅と顔を測って登録し、名前か顔で呼び出す）
+# "home" : 家庭モード（音声でサイズを言って伸縮ハンガーの幅を合わせ、乾いたら落とす）
+# 起動時の引数でも選べる:  python run.py --mode home
+MODE = "cloak"
+
+
 # ---- ハンガーと保存先 ----
 HANGER_COUNT = 20                       # esp32/hanger_esp32/bt_command.h の HANGER_COUNT と同じにする
 DATA_FILE = HERE / "data" / "people.json"
@@ -19,6 +26,23 @@ VISION_FILE = HERE.parent / "tools" / "fake_vision.py"
 # 本体が受け入れる肩幅の範囲（本体側の安全確認。画像処理との約束ではない）
 SHOULDER_MIN_CM = 20.0
 SHOULDER_MAX_CM = 80.0
+
+
+# ---- 家庭モード ----
+# 音声認識のファイル（listen 関数があるファイル。約束は VOICE_PROTOCOL.md）
+# 本物:  HERE.parent / "voice" / "voice.py"
+# 仮:    HERE.parent / "tools" / "fake_voice.py"   ← マイクなしで開発するとき（キーボードで代わりに入力）
+VOICE_FILE = HERE.parent / "tools" / "fake_voice.py"
+
+HOME_HANGER = 1          # 家庭モードで使う伸縮ハンガーの番号
+# 服のサイズ → 伸縮ハンガーの幅（cm）。値は仮。実物で確かめて直す
+HOME_SIZE_CM = {
+    "S": 38.0,
+    "M": 42.0,
+    "L": 46.0,
+}
+# ハンガーを動かす前に聞く確認の言葉（服を掛けて手を離したら言う）
+HOME_CONFIRM_WORD = "掛けた"
 
 
 # ---- 機械（ラズパイ ─Bluetooth Classic─ ESP32）----

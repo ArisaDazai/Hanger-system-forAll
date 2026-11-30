@@ -1,5 +1,5 @@
 # machine.py
-# ハンガー側の ESP32 へ命令を送る。
+# ハンガー側の ESP32 へ命令を送り、ESP32 からの知らせを受け取る。
 #
 # つながり方
 #   ラズパイ5 ──Bluetooth Classic（SPP）──▶ ESP32（無印）
@@ -8,21 +8,28 @@
 #
 # 送る命令（1 行 1 命令、ASCII、最後に改行）
 #   PING         → つながっているかの確認。ESP32 は PONG を返す
-#   GET:3        → 3 番のハンガーを取り出す
-#   PUT:3:42.5   → 3 番を新しく割り当てた（肩幅 42.5cm）
+#   GET:3        → 3 番のハンガーを取り出す（クロークモード）
+#   PUT:3:42.5   → 3 番の幅を 42.5cm に合わせる（両方のモード）
+#   DROP:3       → 3 番のハンガーの服を落とす（家庭モード。DRY:3 への返事として送る）
 #
 # ESP32 からの返事（1 行）
-#   PONG / OK:<受け取った命令> / ERR:<理由>
-#   それ以外の行（デバッグ表示など）は読み捨てる
+#   PONG / OK:<受け取った命令> / ERR:<理由>...
 #
-# 送信は別スレッドで行うので、通信待ちで入力が止まらない。
-# Bluetooth は切れることがあるので、切れたら自動でつなぎ直す。
+# ESP32 から自分で送ってくる知らせ（1 行）
+#   DRY:3        → 3 番のハンガーの服が乾いた。on_event(行) に渡す（落とすかどうかは呼ぶ側が決める）
+#   それ以外の行（デバッグ表示・遅れて届いた OK など）は読み捨てる
+#
+# 送受信は別スレッドで行うので、通信待ちで入力が止まらない。
+# 命令を送っていない間も受信を続け、ESP32 からの知らせを受け取る。
+# Bluetooth は切れることがあるので、切れたら自動でつなぎ直す（何も送っていない間も retry_sec ごとに試す）。
 #   - 書き込めなかった命令 → つながってから送り直す（まだ届いていないので安全）
 #   - 書き込めたが OK が来ない命令 → 送り直さない（届いていたら 2 回動いてしまうため）。警告だけ出す
 
 import queue
 import threading
 import time
+
+EVENT_PREFIXES = ("DRY:",)
 
 
 def open_machine(cfg):
@@ -35,18 +42,36 @@ def log(text):
     print(f"  [機械] {text}", flush=True)
 
 
+def call_handler(handler, line):
+    """ESP32 からの知らせを呼ぶ側に渡す。呼ぶ側でエラーが起きても通信は止めない"""
+    if handler is None:
+        return
+    try:
+        handler(line)
+    except Exception as e:
+        log(f"{line} の処理でエラーが起きました（{type(e).__name__}: {e}）")
+
+
 class PrintMachine:
     """機械なしで開発するとき用。送る内容を表示するだけ"""
 
+    def __init__(self):
+        self.on_event = None   # ESP32 からの知らせ（DRY:3 など）を受け取る関数
+
     def send(self, text):
         log(f"送信（表示のみ） {text}")
+
+    def simulate(self, line):
+        """ESP32 から知らせが来たことにする（機械なしで試すとき用）"""
+        log(f"受信（仮） {line}")
+        call_handler(self.on_event, line)
 
     def close(self):
         pass
 
 
 class BtMachine:
-    """Bluetooth の無線シリアルポート越しに ESP32 へ送る"""
+    """Bluetooth の無線シリアルポート越しに ESP32 とやりとりする"""
 
     def __init__(self, port, baud, ack_timeout, retry_sec):
         import serial   # pip install pyserial
@@ -56,8 +81,10 @@ class BtMachine:
         self.ack_timeout = ack_timeout
         self.retry_sec = retry_sec
 
+        self.on_event = None   # ESP32 からの知らせ（DRY:3 など）を受け取る関数
         self.ser = None
         self.rx = b""
+        self.last_try = 0.0
         self.quiet = False   # つながらない警告を出し済みなら True（同じ警告を繰り返さない）
         self.box = queue.Queue()
         self.stop = threading.Event()
@@ -71,23 +98,39 @@ class BtMachine:
         """命令を待ち行列に入れるだけ（すぐ戻る）"""
         self.box.put(("SEND", text))
 
+    def simulate(self, line):
+        """ESP32 から知らせが来たことにする（試験用）"""
+        call_handler(self.on_event, line)
+
     def close(self):
         self.box.put(("QUIT", None))
         self.thread.join(timeout=self.ack_timeout + 2)
         self.stop.set()
         self.disconnect()
 
-    # ---- ここから下は送信スレッドの中 ----
+    # ---- ここから下は送受信スレッドの中 ----
 
     def loop(self):
         while True:
-            kind, text = self.box.get()
+            try:
+                kind, text = self.box.get(timeout=0.2)
+            except queue.Empty:
+                self.idle()
+                continue
             if kind == "QUIT":
                 return
             if kind == "CONNECT":
                 self.connect()
             else:
                 self.deliver(text)
+
+    def idle(self):
+        """送る命令がない間: 受信を続ける。切れていればときどきつなぎ直す"""
+        if self.ser is None:
+            if time.time() - self.last_try >= self.retry_sec:
+                self.connect()
+            return
+        self.read_once()
 
     def deliver(self, text):
         waiting = False
@@ -117,6 +160,7 @@ class BtMachine:
     def connect(self):
         if self.ser is not None:
             return True
+        self.last_try = time.time()
         if not self.quiet:
             log(f"{self.port_name} につないでいます…")
         try:
@@ -140,9 +184,11 @@ class BtMachine:
             self.disconnect()
             return False
         if self.wait_reply(lambda r: r == "PONG") is None:
+            if self.ser is None:
+                return False
             # Bluetooth はつながったが、ESP32 のスケッチが返事をしない
             log("ESP32 にはつながりましたが PONG が返りません"
-                "（hanger_esp32.ino が書き込まれているか確認）")
+                "（esp32/hanger_esp32 が書き込まれているか確認）")
         else:
             log(f"{self.port_name} で ESP32 につながりました")
         self.quiet = False
@@ -155,10 +201,10 @@ class BtMachine:
             except Exception:
                 pass
         self.ser = None
+        self.rx = b""
 
     def write_line(self, text):
-        self.ser.reset_input_buffer()
-        self.rx = b""
+        # 受信バッファは消さない（ESP32 からの知らせ DRY:… が入っているかもしれないため）
         self.ser.write((text + "\n").encode("ascii"))
         self.ser.flush()
 
@@ -166,16 +212,33 @@ class BtMachine:
         """wanted(行) が True になる行が来るまで待つ。時間切れ・切断なら None"""
         deadline = time.time() + self.ack_timeout
         while time.time() < deadline:
-            try:
-                chunk = self.ser.read(64)
-            except (self.serial.SerialException, OSError) as e:
-                log(f"受信中に切れました（{e}）")
-                self.disconnect()
+            if self.ser is None:
                 return None
-            self.rx += chunk
-            while b"\n" in self.rx:
-                raw, self.rx = self.rx.split(b"\n", 1)
-                line = raw.decode("ascii", "replace").strip()
-                if line and wanted(line):
-                    return line
+            line = self.read_once(wanted)
+            if line is not None:
+                return line
         return None
+
+    def read_once(self, wanted=None):
+        """少しだけ受信して行に分ける。wanted に合う行が来たらそれを返す。
+        それ以外の行は other に回す（ESP32 からの知らせはここで呼ぶ側に渡る）"""
+        try:
+            self.rx += self.ser.read(64)
+        except (self.serial.SerialException, OSError) as e:
+            log(f"受信中に切れました（{e}）")
+            self.disconnect()
+            return None
+        while b"\n" in self.rx:
+            raw, self.rx = self.rx.split(b"\n", 1)
+            line = raw.decode("ascii", "replace").strip()
+            if not line:
+                continue
+            if wanted is not None and wanted(line):
+                return line
+            self.other(line)
+        return None
+
+    def other(self, line):
+        """返事を待っていない行。ESP32 からの知らせなら呼ぶ側に渡し、それ以外は読み捨てる"""
+        if line.startswith(EVENT_PREFIXES):
+            call_handler(self.on_event, line)

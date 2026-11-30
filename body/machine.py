@@ -22,8 +22,11 @@
 # 送受信は別スレッドで行うので、通信待ちで入力が止まらない。
 # 命令を送っていない間も受信を続け、ESP32 からの知らせを受け取る。
 # Bluetooth は切れることがあるので、切れたら自動でつなぎ直す（何も送っていない間も retry_sec ごとに試す）。
+#   - つながったかどうかは PING に PONG が返るかで決める（返らなければ、つながっていない扱い）
 #   - 書き込めなかった命令 → つながってから送り直す（まだ届いていないので安全）
+#   - ただし、命令してから expire_sec より古くなった命令は送らずに捨てる（警告を出す）
 #   - 書き込めたが OK が来ない命令 → 送り直さない（届いていたら 2 回動いてしまうため）。警告だけ出す
+#   命令は 1 件ずつ順に送る（前の命令の OK を待ってから次を送る）
 
 import queue
 import threading
@@ -34,7 +37,8 @@ EVENT_PREFIXES = ("DRY:",)
 
 def open_machine(cfg):
     if cfg.MACHINE_MODE == "bt":
-        return BtMachine(cfg.BT_PORT, cfg.BT_BAUD, cfg.BT_ACK_TIMEOUT, cfg.BT_RETRY_SEC)
+        return BtMachine(cfg.BT_PORT, cfg.BT_BAUD, cfg.BT_ACK_TIMEOUT, cfg.BT_RETRY_SEC,
+                         cfg.BT_CMD_EXPIRE_SEC)
     return PrintMachine()
 
 
@@ -73,13 +77,14 @@ class PrintMachine:
 class BtMachine:
     """Bluetooth の無線シリアルポート越しに ESP32 とやりとりする"""
 
-    def __init__(self, port, baud, ack_timeout, retry_sec):
+    def __init__(self, port, baud, ack_timeout, retry_sec, expire_sec=30.0):
         import serial   # pip install pyserial
         self.serial = serial
         self.port_name = port
         self.baud = baud
         self.ack_timeout = ack_timeout
         self.retry_sec = retry_sec
+        self.expire_sec = expire_sec
 
         self.on_event = None   # ESP32 からの知らせ（DRY:3 など）を受け取る関数
         self.ser = None
@@ -95,8 +100,8 @@ class BtMachine:
     # ---- 呼ぶ側から使うもの ----
 
     def send(self, text):
-        """命令を待ち行列に入れるだけ（すぐ戻る）"""
-        self.box.put(("SEND", text))
+        """命令を待ち行列に入れるだけ（すぐ戻る）。入れた時刻も一緒に持つ（古い命令を捨てるため）"""
+        self.box.put(("SEND", (text, time.time())))
 
     def simulate(self, line):
         """ESP32 から知らせが来たことにする（試験用）"""
@@ -122,7 +127,7 @@ class BtMachine:
             if kind == "CONNECT":
                 self.connect()
             else:
-                self.deliver(text)
+                self.deliver(*text)
 
     def idle(self):
         """送る命令がない間: 受信を続ける。切れていればときどきつなぎ直す"""
@@ -132,12 +137,17 @@ class BtMachine:
             return
         self.read_once()
 
-    def deliver(self, text):
+    def deliver(self, text, queued_at):
         waiting = False
         while not self.stop.is_set():
+            age = time.time() - queued_at
+            if age > self.expire_sec:
+                log(f"{text} は {age:.0f} 秒前の命令なので、送らずに捨てます"
+                    "（つながらない間に古くなったため。必要ならもう一度操作してください）")
+                return
             if self.ser is None and not self.connect():
                 if not waiting:
-                    log(f"{text} はつながってから送ります（{self.retry_sec:.0f} 秒ごとに試します）")
+                    log(f"{text} はつながってから送ります（{self.retry_sec:g} 秒ごとに試します）")
                     waiting = True
                 self.stop.wait(self.retry_sec)
                 continue
@@ -184,13 +194,15 @@ class BtMachine:
             self.disconnect()
             return False
         if self.wait_reply(lambda r: r == "PONG") is None:
-            if self.ser is None:
-                return False
-            # Bluetooth はつながったが、ESP32 のスケッチが返事をしない
-            log("ESP32 にはつながりましたが PONG が返りません"
-                "（esp32/hanger_esp32 が書き込まれているか確認）")
-        else:
-            log(f"{self.port_name} で ESP32 につながりました")
+            # Bluetooth はつながったが、ESP32 のスケッチが返事をしない → つながっていない扱いにする
+            # （返事をしない相手に命令を送っても、受け取られたか分からないため）
+            if not self.quiet:
+                log("ESP32 にはつながりましたが PONG が返りません。つながっていない扱いにします"
+                    "（esp32/hanger_esp32 が書き込まれているか確認）")
+                self.quiet = True
+            self.disconnect()
+            return False
+        log(f"{self.port_name} で ESP32 につながりました")
         self.quiet = False
         return True
 

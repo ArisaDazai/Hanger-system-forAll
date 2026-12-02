@@ -14,7 +14,7 @@ MODE = "cloak"
 
 
 # ---- ハンガーと保存先 ----
-HANGER_COUNT = 20                       # esp32/hanger_esp32/bt_command.h の HANGER_COUNT と同じにする
+HANGER_COUNT = 4                       # esp32/hanger_esp32/bt_command.h の HANGER_COUNT と同じにする
 DATA_FILE = HERE / "data" / "people.json"
 
 

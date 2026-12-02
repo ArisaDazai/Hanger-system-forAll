@@ -84,13 +84,15 @@ WantedBy=multi-user.target
 python3 tools/bt_test.py
 ```
 
-つながると自動で `PING` を送り、`← PONG` と出ます。続けて `GET:3` と打つと `← OK:GET:3` が返り、ESP32 の LED が3回点滅します。`PUT:3:42.5` なら LED が1秒点きます。
+つながると自動で `PING` を送り、`← PONG` と出ます。続けて `GET:3` と打つと `← OK:GET:3` が返り、ESP32 の LED が3回点滅します。`PUT:3:42.5` なら LED が1秒点き、`DROP:1` なら短く2回点滅します。
+
+ESP32 の USB シリアルモニタで `DRYTEST` と打つと、ESP32 から `← DRY:1` が届きます（10 秒ごと。`DROP:1` を送ると止まります）。
 
 送れる命令と返事の決まりは [esp32-commands.md](esp32-commands.md) にあります。
 
 ## 4. 本体から使う
 
-自分の手元だけで `body/config.py` の `MACHINE_MODE` を `"bt"` にして（この変更はコミットしない）、`python3 run.py` で起動します。
+自分の手元だけで `body/config.py` の `MACHINE_MODE` を `"bt"` にして（この変更はコミットしない）、`python3 run.py`（クロークモード）か `python3 run.py --mode home`（家庭モード）で起動します。
 
 | 起動時の表示 | 状態 | 確認するところ |
 |---|---|---|

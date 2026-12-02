@@ -4,7 +4,7 @@
 
 #include <Arduino.h>
 
-const int HANGER_COUNT = 20;   // ラズパイ側 body/config.py の HANGER_COUNT と同じにする
+const int HANGER_COUNT = 4;   // ラズパイ側 body/config.py の HANGER_COUNT と同じにする
 
 void btSetup();
 void btLoop();

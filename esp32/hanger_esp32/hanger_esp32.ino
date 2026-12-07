@@ -2,7 +2,7 @@
 // ハンガー側の ESP32 1 台で、次の 3 つを動かす。担当ごとにファイルを分けている。
 //
 //   bt_command.cpp  ラズパイから Bluetooth Classic で命令を受け、返事をする   … 本体担当
-//   motor.cpp       ハンガーを動かす（今は LED で代用）                       … モーター担当
+//   motor.cpp       ハンガーを動かす（FS90R をハンガー 1 番で試す）           … モーター担当
 //   weight.cpp      ロードセル（HX711）で重さを測り、乾燥を判定する           … 重量担当
 //   pins.h          使うピンの一覧。ピンを使うときは必ずここに書く             … 全員
 //
@@ -32,6 +32,7 @@ static bool drySent = false;
 static unsigned long lastDryMs = 0;
 
 // 試験用：USB シリアルモニタで DRYTEST と打つと「乾いた」ことにする（重量計測ができるまでの代わり）
+//         MOTOR1 / MOTOR2 / MOTOR0 で FS90R を正転 / 逆転 / 停止（motor.cpp）
 static bool dryTest = false;
 static String usbLine = "";
 
@@ -85,6 +86,12 @@ static void usbTestLoop() {
       if (usbLine == "DRYTEST") {
         dryTest = true;
         Serial.println("[試験] 乾いたことにしました");
+      } else if (usbLine == "MOTOR1") {
+        motorManual(1);    // 正転（1 秒で止まる）
+      } else if (usbLine == "MOTOR2") {
+        motorManual(-1);   // 逆転（1 秒で止まる）
+      } else if (usbLine == "MOTOR0") {
+        motorManual(0);    // 停止
       }
       usbLine = "";
     } else if (usbLine.length() < 16) {

@@ -4,7 +4,8 @@
 #pragma once
 
 // ---- モーター担当（motor.cpp）----
-const int LED_PIN = 2;   // ボード上の LED（Freenove の ESP32 ボードは GPIO2）。モーターができるまでの代用
+const int LED_PIN = 2;     // ボード上の LED（Freenove の ESP32 ボードは GPIO2）。動作の目印
+const int MOTOR_PIN = 32;  // FS90R（連続回転サーボ）の信号線。試作機のハンガー 1 番
 
 // ---- 重量担当（weight.cpp）----
 const int WEIGHT_SCK_PIN = 4;   // HX711 の SCK

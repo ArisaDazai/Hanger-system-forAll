@@ -4,7 +4,7 @@
 
 Bluetooth Classic を使うので、**無印 ESP32**（ESP32-WROVER / ESP32-WROOM-32 など。S3 や C3 ではないもの）が必要です。
 
-命令を受け取ると返事をして、モーターの代わりにボード上の LED を光らせます。HX711 を接続して校正すると、衣類の重量と乾燥判定をシリアルモニタで確認できます。
+命令を受け取ると返事をして、試作機のハンガー 1 番の FS90R（連続回転サーボ）を回し、ボード上の LED でも知らせます。HX711 を接続して校正すると、衣類の重量と乾燥判定をシリアルモニタで確認できます。
 
 ---
 
@@ -16,7 +16,7 @@ esp32/
 │   ├─ hanger_esp32.ino   全体の setup / loop。各担当の関数を呼ぶだけ
 │   ├─ pins.h             使うピンの一覧
 │   ├─ bt_command.cpp/.h  ラズパイからの命令を受けて返事をする
-│   ├─ motor.cpp/.h       ハンガーを動かす（今は LED で代用）
+│   ├─ motor.cpp/.h       ハンガーを動かす（FS90R をハンガー 1 番で試す）
 │   └─ weight.cpp/.h      HX711 で重さを測り、乾燥を判定する
 └─ tests/                 ← 部品を 1 つずつ試すための、別のスケッチ
     └─ drying_motor_test/ 乾燥完了と仮定して、モーターを 1 回だけ動かす
@@ -24,7 +24,7 @@ esp32/
 
 - Arduino IDE で `hanger_esp32.ino` を開くと、同じフォルダのファイルがタブで並びます。書き込むと全部まとめて 1 つのプログラムになります
 - `tests/` のスケッチは、それぞれが自分の `setup` / `loop` を持つ別のプログラムです。ESP32 に入るのは一度に 1 つだけなので、試し終わったら本番用を書き込み直してください
-- 使うピンは必ず `pins.h` に書きます。HX711 は **SCK → GPIO4、DOUT（DT）→ GPIO5** です
+- 使うピンは必ず `pins.h` に書きます。HX711 は **SCK → GPIO4、DOUT（DT）→ GPIO5**、FS90R（連続回転サーボ）の信号線は **GPIO32** です
 - 各担当の loop 関数（`motorLoop` など）では、`delay` で何秒も止めないでください。1 台で全部を動かしているので、止まっている間はほかの処理も止まります
 
 ---
@@ -33,7 +33,7 @@ esp32/
 
 1. Arduino IDE のボードマネージャで「esp32 by Espressif Systems」を入れる
 2. ボードは WROVER なら「ESP32 Wrover Module」、WROOM なら「ESP32 Dev Module」を選ぶ（ポートが出ないときは USB 変換チップのドライバーを入れる）
-3. ライブラリマネージャで `HX711_ADC` を入れる
+3. ライブラリマネージャで `HX711_ADC` と `ESP32Servo` を入れる
 4. `esp32/hanger_esp32/hanger_esp32.ino` を開いて書き込む
 5. シリアルモニタ（115200bps）に `[BT] 待ち受け開始: HANGER-ESP32` と出れば OK
 
@@ -84,7 +84,7 @@ WantedBy=multi-user.target
 python3 tools/bt_test.py
 ```
 
-つながると自動で `PING` を送り、`← PONG` と出ます。続けて `GET:3` と打つと `← OK:GET:3` が返り、ESP32 の LED が3回点滅します。`PUT:3:42.5` なら LED が1秒点き、`DROP:1` なら短く2回点滅します。
+つながると自動で `PING` を送り、`← PONG` と出ます。続けて `GET:3` と打つと `← OK:GET:3` が返り、ESP32 の LED が3回点滅します。`PUT:1:42.5` なら LED が5回点滅して FS90R が1秒回り（1 番以外や 40〜55 cm の外では回りません）、`DROP:1` なら短く2回点滅します。USB シリアルモニタで `MOTOR1` / `MOTOR2` / `MOTOR0` と打つと、FS90R を正転 / 逆転 / 停止できます。
 
 ESP32 の USB シリアルモニタで `DRYTEST` と打つと、ESP32 から `← DRY:1` が届きます（10 秒ごと。`DROP:1` を送ると止まります）。
 
